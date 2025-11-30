@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Galton Board - Demonstração do Teorema Central do Limite</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        const GaltonBoard = () => {
+            const [numBalls, setNumBalls] = useState(200);
+            const [bins, setBins] = useState({});
+            const [isRunning, setIsRunning] = useState(false);
+            const [completed, setCompleted] = useState(0);
+            const [speed, setSpeed] = useState(2);
+            
+            const ballsRef = useRef([]);
+            const animationRef = useRef(null);
+            const ballIdRef = useRef(0);
+            const ballsCreatedRef = useRef(0);
+            const lastBallTimeRef = useRef(0);
+            const binsRef = useRef({});
+            const completedRef = useRef(0);
+
+            const NUM_ROWS = 12;
+            const NUM_BINS = NUM_ROWS + 1;
+            const BOARD_WIDTH = 620;
+            const BOARD_HEIGHT = 500;
+            const PIN_RADIUS = 5;
+            const BALL_RADIUS = 4;
+            const HISTOGRAM_HEIGHT = 160;
+            
+            const GRAVITY = 0.15;
+            const BOUNCE = 0.45;
+
+            const horizontalSpacing = 32;
+            const verticalSpacing = 28;
+            const startY = 60;
+            const centerX = BOARD_WIDTH / 2;
+            const floorY = BOARD_HEIGHT - 50;
+
+            const leftWallTopX = centerX - 25;
+            const rightWallTopX = centerX + 25;
+            const triangleHalfWidth = (NUM_ROWS * horizontalSpacing) / 2 + 65;
+            const leftWallBottomX = centerX - triangleHalfWidth;
+            const rightWallBottomX = centerX + triangleHalfWidth;
+            const binWidth = (rightWallBottomX - leftWallBottomX) / NUM_BINS;
+
+            const pins = useRef([]);
+            
+            useEffect(() => {
+                const newPins = [];
+                for (let row = 0; row < NUM_ROWS; row++) {
+                    const pinsInRow = row + 1;
+                    const rowWidth = (pinsInRow - 1) * horizontalSpacing;
+                    const startX = centerX - rowWidth / 2;
+                    for (let col = 0; col < pinsInRow; col++) {
+                        newPins.push({
+                            x: startX + col * horizontalSpacing,
+                            y: startY + row * verticalSpacing,
+                            row,
+                            col
+                        });
+                    }
+                }
+                pins.current = newPins;
+            }, []);
+
+            const getLeftWallX = (y) => {
+                if (y < startY) return leftWallTopX;
+                const progress = Math.min(1, (y - startY) / (floorY - startY));
+                return leftWallTopX + progress * (leftWallBottomX - leftWallTopX);
+            };
+
+            const getRightWallX = (y) => {
+                if (y < startY) return rightWallTopX;
+                const progress = Math.min(1, (y - startY) / (floorY - startY));
+                return rightWallTopX + progress * (rightWallBottomX - rightWallTopX);
+            };
+
+            const getBinFromX = (x) => {
+                const bin = Math.floor((x - leftWallBottomX) / binWidth);
+                return Math.max(0, Math.min(NUM_BINS - 1, bin));
+            };
+
+            const getBinX = (binIndex) => {
+                return leftWallBottomX + binIndex * binWidth;
+            };
+
+            const initializeBins = useCallback(() => {
+                const newBins = {};
+                for (let i = 0; i < NUM_BINS; i++) {
+                    newBins[i] = 0;
+                }
+                return newBins;
+            }, []);
+
+            const resetSimulation = useCallback(() => {
+                if (animationRef.current) {
+                    cancelAnimationFrame(animationRef.current);
+                }
+                ballsRef.current = [];
+                binsRef.current = initializeBins();
+                setBins(initializeBins());
+                setCompleted(0);
+                completedRef.current = 0;
+                setIsRunning(false);
+                ballIdRef.current = 0;
+                ballsCreatedRef.current = 0;
+                lastBallTimeRef.current = 0;
+            }, [initializeBins]);
+
+            const startSimulation = () => {
+                resetSimulation();
+                setTimeout(() => {
+                    setIsRunning(true);
+                }, 50);
+            };
+
+            useEffect(() => {
+                setBins(initializeBins());
+                binsRef.current = initializeBins();
+            }, [initializeBins]);
+
+            const generateBallPath = () => {
+                const decisions = [];
+                for (let i = 0; i < NUM_ROWS; i++) {
+                    const goRight = Math.random() < 0.5 ? 1 : 0;
+                    decisions.push(goRight);
+                }
+                return { decisions };
+            };
+
+            useEffect(() => {
+                if (!isRunning) return;
+
+                const ballInterval = Math.max(25, 160 - speed * 30);
+                const physicsSpeed = 0.7 + speed * 0.35;
+
+                const animate = (timestamp) => {
+                    if (timestamp - lastBallTimeRef.current > ballInterval && ballsCreatedRef.current < numBalls) {
+                        const { decisions } = generateBallPath();
+                        const newBall = {
+                            id: ballIdRef.current++,
+                            x: centerX + (Math.random() - 0.5) * 4,
+                            y: 25,
+                            vx: 0,
+                            vy: 0.5,
+                            settled: false,
+                            decisions: decisions,
+                            currentRow: -1
+                        };
+                        ballsRef.current.push(newBall);
+                        ballsCreatedRef.current++;
+                        lastBallTimeRef.current = timestamp;
+                    }
+
+                    for (const ball of ballsRef.current) {
+                        if (ball.settled) continue;
+
+                        ball.vy += GRAVITY * physicsSpeed;
+                        ball.vy = Math.min(ball.vy, 5);
+                        
+                        ball.x += ball.vx * physicsSpeed;
+                        ball.y += ball.vy * physicsSpeed;
+                        
+                        const leftWall = getLeftWallX(ball.y);
+                        const rightWall = getRightWallX(ball.y);
+                        
+                        if (ball.x - BALL_RADIUS < leftWall) {
+                            ball.x = leftWall + BALL_RADIUS + 1;
+                            ball.vx = Math.abs(ball.vx) * BOUNCE + 0.8;
+                        }
+                        if (ball.x + BALL_RADIUS > rightWall) {
+                            ball.x = rightWall - BALL_RADIUS - 1;
+                            ball.vx = -Math.abs(ball.vx) * BOUNCE - 0.8;
+                        }
+                        
+                        for (const pin of pins.current) {
+                            const dx = ball.x - pin.x;
+                            const dy = ball.y - pin.y;
+                            const distance = Math.sqrt(dx * dx + dy * dy);
+                            const minDist = PIN_RADIUS + BALL_RADIUS;
+                            
+                            if (distance < minDist && distance > 0) {
+                                const nx = dx / distance;
+                                const ny = dy / distance;
+                                const overlap = minDist - distance + 0.5;
+                                ball.x += nx * overlap;
+                                ball.y += ny * overlap;
+                                
+                                if (pin.row > ball.currentRow) {
+                                    ball.currentRow = pin.row;
+                                    
+                                    const decision = ball.decisions[pin.row];
+                                    const bounceSpeed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy) * BOUNCE + 1;
+                                    
+                                    if (decision === 1) {
+                                        ball.vx = bounceSpeed * 0.7 + Math.random() * 0.3;
+                                    } else {
+                                        ball.vx = -bounceSpeed * 0.7 - Math.random() * 0.3;
+                                    }
+                                    ball.vy = -Math.abs(ball.vy) * 0.2;
+                                } else {
+                                    const dotProduct = ball.vx * nx + ball.vy * ny;
+                                    if (dotProduct < 0) {
+                                        ball.vx -= 1.5 * dotProduct * nx;
+                                        ball.vy -= 1.5 * dotProduct * ny;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (ball.y > startY + (NUM_ROWS - 1) * verticalSpacing + PIN_RADIUS) {
+                            for (let i = 1; i < NUM_BINS; i++) {
+                                const dividerX = getBinX(i);
+                                const dx = Math.abs(ball.x - dividerX);
+                                if (dx < BALL_RADIUS + 1) {
+                                    if (ball.x < dividerX) {
+                                        ball.x = dividerX - BALL_RADIUS - 1;
+                                        ball.vx = -Math.abs(ball.vx) * 0.3;
+                                    } else {
+                                        ball.x = dividerX + BALL_RADIUS + 1;
+                                        ball.vx = Math.abs(ball.vx) * 0.3;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (ball.y >= floorY) {
+                            ball.y = floorY;
+                            ball.vy = 0;
+                            ball.vx *= 0.7;
+                            
+                            if (Math.abs(ball.vx) < 0.15) {
+                                ball.vx = 0;
+                                if (!ball.settled) {
+                                    ball.settled = true;
+                                    const bin = getBinFromX(ball.x);
+                                    binsRef.current[bin] = (binsRef.current[bin] || 0) + 1;
+                                    completedRef.current++;
+                                }
+                            }
+                        }
+                    }
+
+                    setBins({ ...binsRef.current });
+                    setCompleted(completedRef.current);
+
+                    const allDone = ballsCreatedRef.current >= numBalls && 
+                                    ballsRef.current.every(b => b.settled);
+                    
+                    if (allDone) {
+                        setIsRunning(false);
+                    } else {
+                        animationRef.current = requestAnimationFrame(animate);
+                    }
+                };
+
+                animationRef.current = requestAnimationFrame(animate);
+
+                return () => {
+                    if (animationRef.current) {
+                        cancelAnimationFrame(animationRef.current);
+                    }
+                };
+            }, [isRunning, numBalls, speed]);
+
+            const maxBinCount = Math.max(...Object.values(bins), 1);
+
+            const theoreticalDistribution = () => {
+                const points = [];
+                const n = NUM_ROWS;
+                for (let k = 0; k <= n; k++) {
+                    const binomial = factorial(n) / (factorial(k) * factorial(n - k)) * Math.pow(0.5, n);
+                    const expectedCount = binomial * completed;
+                    points.push({ bin: k, expected: expectedCount });
+                }
+                return points;
+            };
+
+            function factorial(n) {
+                if (n <= 1) return 1;
+                let result = 1;
+                for (let i = 2; i <= n; i++) result *= i;
+                return result;
+            }
+
+            const theoretical = theoreticalDistribution();
+            
+            const [, forceUpdate] = useState(0);
+            
+            useEffect(() => {
+                if (!isRunning) return;
+                const interval = setInterval(() => forceUpdate(n => n + 1), 16);
+                return () => clearInterval(interval);
+            }, [isRunning]);
+
+            const calculateStats = () => {
+                if (completed === 0) return { mean: '-', std: '-', expected: '6.00', expectedStd: '1.73' };
+                
+                let sum = 0;
+                let sumSq = 0;
+                let total = 0;
+                
+                Object.entries(bins).forEach(([bin, count]) => {
+                    const binVal = parseInt(bin);
+                    sum += binVal * count;
+                    sumSq += binVal * binVal * count;
+                    total += count;
+                });
+                
+                if (total === 0) return { mean: '-', std: '-', expected: '6.00', expectedStd: '1.73' };
+                
+                const mean = sum / total;
+                const variance = (sumSq / total) - (mean * mean);
+                const std = Math.sqrt(variance);
+                
+                return { 
+                    mean: mean.toFixed(2), 
+                    std: std.toFixed(2),
+                    expected: '6.00',
+                    expectedStd: '1.73'
+                };
+            };
+
+            const stats = calculateStats();
+
+            return (
+                <div className="flex flex-col items-center p-6 bg-gradient-to-b from-slate-900 to-slate-800 min-h-screen text-white">
+                    <h1 className="text-3xl font-bold mb-2 text-cyan-400">Galton Board</h1>
+                    <p className="text-slate-400 mb-4 text-center max-w-lg">
+                        Demonstração do Teorema Central do Limite com física e Bernoulli(0.5)
+                    </p>
+
+                    <div className="flex gap-6 mb-4 items-center flex-wrap justify-center">
+                        <div className="flex items-center gap-2">
+                            <label className="text-slate-300">Bolinhas:</label>
+                            <input
+                                type="range"
+                                min="100"
+                                max="500"
+                                step="50"
+                                value={numBalls}
+                                onChange={(e) => setNumBalls(parseInt(e.target.value))}
+                                disabled={isRunning}
+                                className="w-32 accent-cyan-500"
+                            />
+                            <span className="text-cyan-400 font-mono w-12">{numBalls}</span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <label className="text-slate-300">Velocidade:</label>
+                            <input
+                                type="range"
+                                min="1"
+                                max="5"
+                                value={speed}
+                                onChange={(e) => setSpeed(parseInt(e.target.value))}
+                                className="w-24 accent-cyan-500"
+                            />
+                            <span className="text-cyan-400 font-mono w-8">{speed}x</span>
+                        </div>
+
+                        <button
+                            onClick={startSimulation}
+                            disabled={isRunning}
+                            className={`px-6 py-2 rounded-lg font-semibold transition-all ${
+                                isRunning
+                                    ? 'bg-slate-600 cursor-not-allowed'
+                                    : 'bg-cyan-600 hover:bg-cyan-500 hover:scale-105'
+                            }`}
+                        >
+                            {isRunning ? 'Simulando...' : 'Iniciar'}
+                        </button>
+
+                        <button
+                            onClick={resetSimulation}
+                            className="px-4 py-2 rounded-lg font-semibold bg-slate-600 hover:bg-slate-500 transition-all"
+                        >
+                            Reset
+                        </button>
+                    </div>
+
+                    <div className="text-slate-400 mb-2">
+                        Completadas: <span className="text-cyan-400 font-mono">{completed}</span> / {numBalls}
+                    </div>
+
+                    <svg
+                        width={BOARD_WIDTH}
+                        height={BOARD_HEIGHT}
+                        className="bg-slate-800 rounded-lg border border-slate-600"
+                        style={{ overflow: 'hidden' }}
+                    >
+                        <defs>
+                            <radialGradient id="ballGradient" cx="30%" cy="30%">
+                                <stop offset="0%" stopColor="#fef08a" />
+                                <stop offset="50%" stopColor="#facc15" />
+                                <stop offset="100%" stopColor="#ca8a04" />
+                            </radialGradient>
+                            <radialGradient id="pinGradient" cx="30%" cy="30%">
+                                <stop offset="0%" stopColor="#e2e8f0" />
+                                <stop offset="100%" stopColor="#64748b" />
+                            </radialGradient>
+                            <filter id="ballShadow" x="-50%" y="-50%" width="200%" height="200%">
+                                <feDropShadow dx="1" dy="1" stdDeviation="1" floodOpacity="0.3"/>
+                            </filter>
+                        </defs>
+
+                        {/* Funnel at top */}
+                        <path 
+                            d={`M ${centerX - 75} 12 L ${leftWallTopX} ${startY - 15} L ${rightWallTopX} ${startY - 15} L ${centerX + 75} 12`}
+                            fill="none"
+                            stroke="#475569"
+                            strokeWidth="3"
+                        />
+
+                        {/* Left diagonal wall */}
+                        <line 
+                            x1={leftWallTopX} 
+                            y1={startY - 15} 
+                            x2={leftWallBottomX} 
+                            y2={floorY}
+                            stroke="#475569"
+                            strokeWidth="3"
+                        />
+
+                        {/* Right diagonal wall */}
+                        <line 
+                            x1={rightWallTopX} 
+                            y1={startY - 15} 
+                            x2={rightWallBottomX} 
+                            y2={floorY}
+                            stroke="#475569"
+                            strokeWidth="3"
+                        />
+
+                        {/* Floor */}
+                        <line 
+                            x1={leftWallBottomX} 
+                            y1={floorY} 
+                            x2={rightWallBottomX} 
+                            y2={floorY}
+                            stroke="#475569" 
+                            strokeWidth="2"
+                        />
+
+                        {/* Bottom edge */}
+                        <line 
+                            x1={leftWallBottomX} 
+                            y1={BOARD_HEIGHT - 12} 
+                            x2={rightWallBottomX} 
+                            y2={BOARD_HEIGHT - 12}
+                            stroke="#475569" 
+                            strokeWidth="2"
+                        />
+
+                        {/* Left wall of bins */}
+                        <line 
+                            x1={leftWallBottomX} 
+                            y1={floorY} 
+                            x2={leftWallBottomX} 
+                            y2={BOARD_HEIGHT - 12}
+                            stroke="#475569" 
+                            strokeWidth="2"
+                        />
+
+                        {/* Right wall of bins */}
+                        <line 
+                            x1={rightWallBottomX} 
+                            y1={floorY} 
+                            x2={rightWallBottomX} 
+                            y2={BOARD_HEIGHT - 12}
+                            stroke="#475569" 
+                            strokeWidth="2"
+                        />
+
+                        {/* Bin dividers */}
+                        {Array.from({ length: NUM_BINS - 1 }).map((_, i) => {
+                            const x = getBinX(i + 1);
+                            return (
+                                <line
+                                    key={`divider-${i}`}
+                                    x1={x}
+                                    y1={floorY}
+                                    x2={x}
+                                    y2={BOARD_HEIGHT - 12}
+                                    stroke="#475569"
+                                    strokeWidth="1.5"
+                                />
+                            );
+                        })}
+
+                        {/* Bin labels */}
+                        {Array.from({ length: NUM_BINS }).map((_, i) => {
+                            const x = getBinX(i) + binWidth / 2;
+                            return (
+                                <text
+                                    key={`label-${i}`}
+                                    x={x}
+                                    y={BOARD_HEIGHT - 22}
+                                    textAnchor="middle"
+                                    fontSize="10"
+                                    fill="#64748b"
+                                >
+                                    {i}
+                                </text>
+                            );
+                        })}
+
+                        {/* Pins */}
+                        {pins.current.map((pin, i) => (
+                            <circle
+                                key={`pin-${i}`}
+                                cx={pin.x}
+                                cy={pin.y}
+                                r={PIN_RADIUS}
+                                fill="url(#pinGradient)"
+                                stroke="#94a3b8"
+                                strokeWidth="0.5"
+                            />
+                        ))}
+
+                        {/* Balls */}
+                        {ballsRef.current.map(ball => (
+                            <circle
+                                key={ball.id}
+                                cx={ball.x}
+                                cy={ball.y}
+                                r={BALL_RADIUS}
+                                fill="url(#ballGradient)"
+                                filter="url(#ballShadow)"
+                                stroke="#a16207"
+                                strokeWidth="0.5"
+                            />
+                        ))}
+                    </svg>
+
+                    {/* Statistics panel */}
+                    <div className="mt-4 flex gap-8 text-sm flex-wrap justify-center">
+                        <div className="bg-slate-700/50 px-4 py-2 rounded-lg">
+                            <span className="text-slate-400">Média observada: </span>
+                            <span className="text-cyan-400 font-mono font-bold">{stats.mean}</span>
+                            <span className="text-slate-500 ml-2">(esperada: {stats.expected})</span>
+                        </div>
+                        <div className="bg-slate-700/50 px-4 py-2 rounded-lg">
+                            <span className="text-slate-400">Desvio padrão: </span>
+                            <span className="text-cyan-400 font-mono font-bold">{stats.std}</span>
+                            <span className="text-slate-500 ml-2">(esperado: {stats.expectedStd})</span>
+                        </div>
+                    </div>
+
+                    <div className="mt-4 w-full max-w-xl">
+                        <h2 className="text-lg font-semibold text-center mb-2 text-slate-300">
+                            Distribuição das Bolinhas
+                        </h2>
+                        <svg width="100%" height={HISTOGRAM_HEIGHT} viewBox={`0 0 ${BOARD_WIDTH} ${HISTOGRAM_HEIGHT}`}>
+                            {Object.entries(bins).map(([bin, count]) => {
+                                const barHeight = maxBinCount > 0 ? (count / maxBinCount) * (HISTOGRAM_HEIGHT - 35) : 0;
+                                const x = getBinX(parseInt(bin)) + binWidth / 2;
+                                const barW = binWidth * 0.8;
+                                
+                                return (
+                                    <g key={`bar-${bin}`}>
+                                        <rect
+                                            x={x - barW / 2}
+                                            y={HISTOGRAM_HEIGHT - 25 - barHeight}
+                                            width={barW}
+                                            height={barHeight}
+                                            fill="#0891b2"
+                                            opacity="0.85"
+                                            rx="3"
+                                        />
+                                        <text
+                                            x={x}
+                                            y={HISTOGRAM_HEIGHT - 8}
+                                            textAnchor="middle"
+                                            fontSize="11"
+                                            fill="#94a3b8"
+                                        >
+                                            {bin}
+                                        </text>
+                                        {count > 0 && (
+                                            <text
+                                                x={x}
+                                                y={HISTOGRAM_HEIGHT - 30 - barHeight}
+                                                textAnchor="middle"
+                                                fontSize="10"
+                                                fill="#67e8f9"
+                                                fontWeight="bold"
+                                            >
+                                                {count}
+                                            </text>
+                                        )}
+                                    </g>
+                                );
+                            })}
+
+                            {completed > 20 && theoretical.map((point, i) => {
+                                if (i === 0) return null;
+                                const prev = theoretical[i - 1];
+                                const x1 = getBinX(prev.bin) + binWidth / 2;
+                                const x2 = getBinX(point.bin) + binWidth / 2;
+                                const y1 = HISTOGRAM_HEIGHT - 25 - (prev.expected / maxBinCount) * (HISTOGRAM_HEIGHT - 35);
+                                const y2 = HISTOGRAM_HEIGHT - 25 - (point.expected / maxBinCount) * (HISTOGRAM_HEIGHT - 35);
+                                
+                                return (
+                                    <line
+                                        key={`theory-${i}`}
+                                        x1={x1}
+                                        y1={y1}
+                                        x2={x2}
+                                        y2={y2}
+                                        stroke="#f472b6"
+                                        strokeWidth="2.5"
+                                        strokeDasharray="6,3"
+                                    />
+                                );
+                            })}
+                        </svg>
+                        
+                        <div className="flex justify-center gap-8 mt-3 text-sm">
+                            <div className="flex items-center gap-2">
+                                <div className="w-5 h-5 bg-cyan-600 rounded"></div>
+                                <span className="text-slate-400">Observado</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <div className="w-6 h-1 bg-pink-400 rounded"></div>
+                                <span className="text-slate-400">Binomial Teórica</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="mt-5 text-center text-sm text-slate-500 max-w-lg p-4 bg-slate-800/50 rounded-lg">
+                        <p className="mb-2">
+                            <span className="text-cyan-400 font-semibold">Como funciona:</span> Cada bolinha faz 
+                            12 decisões Bernoulli(0.5) ao colidir com os pinos. A contagem ocorre 
+                            quando a bolinha para no chão.
+                        </p>
+                        <p>
+                            <span className="text-pink-400 font-semibold">Resultado:</span> Binomial(n=12, p=0.5) 
+                            → converge para N(μ=6, σ=√3≈1.73) pelo Teorema Central do Limite.
+                        </p>
+                    </div>
+
+                    <footer className="mt-8 text-slate-600 text-xs">
+                        Criado para demonstração educacional do TCL
+                    </footer>
+                </div>
+            );
+        };
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<GaltonBoard />);
+    </script>
+</body>
+</html>
